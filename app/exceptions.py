@@ -27,6 +27,18 @@ class APIError(Exception):
         super().__init__(self.message)
 
 
+class AccessTokenRequiredError(APIError):
+    status_code = 401
+    default_message = "Access token required"
+    default_headers = {"WWW-Authenticate": "Bearer"}
+
+
+class InvalidTokenError(APIError):
+    status_code = 401
+    default_message = "Invalid or expired token"
+    default_headers = {"WWW-Authenticate": "Bearer"}
+
+
 class SignupFailedError(APIError):
     status_code = 400
     default_message = "Signup failed. Check the input and try again."

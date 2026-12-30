@@ -1,20 +1,30 @@
 """Protected routes.
 
-Stage 2 adds the route shells. Token verification is wired in later stages.
+The profile route verifies its Bearer token in Stage 3. The dashboard route
+is protected by the reusable dependencies added in Stage 4.
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from app.dependencies import AuthenticatedSession, get_current_session
+from app.schemas import UserOut
 
 router = APIRouter(prefix="/protected", tags=["Protected"])
 
 
 @router.get(
     "/profile",
+    response_model=UserOut,
     summary="Read the current user profile",
-    description="Returns the authenticated user's profile.",
+    description=(
+        "Verify the Bearer access token with Supabase Auth and return the "
+        "matching user profile."
+    ),
 )
-def profile() -> dict[str, str]:
-    return {"message": "Profile route placeholder."}
+def profile(
+    session: AuthenticatedSession = Depends(get_current_session),
+) -> UserOut:
+    return session.user
 
 
 @router.get(

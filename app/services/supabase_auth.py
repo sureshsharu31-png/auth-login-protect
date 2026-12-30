@@ -11,7 +11,9 @@ from supabase import Client, create_client
 from supabase_auth.errors import (
     AuthApiError,
     AuthError,
+    AuthInvalidJwtError,
     AuthRetryableError,
+    AuthSessionMissingError,
     AuthUnknownError,
     AuthWeakPasswordError,
 )
@@ -22,6 +24,7 @@ from app.exceptions import (
     EmailAlreadyRegisteredError,
     EmailNotConfirmedError,
     InvalidCredentialsError,
+    InvalidTokenError,
     RateLimitError,
     SignupFailedError,
     WeakPasswordError,
@@ -173,3 +176,34 @@ class SupabaseAuthService:
                 "Authentication service returned no session."
             )
         return LoginResult(user=_to_user(user), session=_to_session(raw_session))
+
+    def verify_token(self, access_token: str) -> UserOut:
+        """Verify a Supabase access token and return its user.
+
+        Supabase Auth checks the token server-side. This method never decodes
+        or trusts JWT claims locally.
+        """
+
+        parts = access_token.split(".")
+        if len(parts) != 3 or not all(parts) or len(access_token) > 8192:
+            raise InvalidTokenError
+
+        try:
+            response = self._client.auth.get_user(access_token)
+        except (AuthInvalidJwtError, AuthSessionMissingError) as exc:
+            raise InvalidTokenError from exc
+        except AuthApiError as exc:
+            if _status(exc) == 429:
+                raise RateLimitError from exc
+            if (_status(exc) or 0) >= 500:
+                raise AuthServiceUnavailableError from exc
+            # Supabase returns 400/401/403/404 for malformed, expired, revoked,
+            # or unknown-user tokens. All of these are authentication failures.
+            raise InvalidTokenError from exc
+        except (AuthRetryableError, AuthUnknownError, AuthError, Exception) as exc:
+            raise AuthServiceUnavailableError from exc
+
+        user = getattr(response, "user", None)
+        if user is None:
+            raise InvalidTokenError
+        return _to_user(user)

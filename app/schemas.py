@@ -1,7 +1,7 @@
 """Pydantic request and response models."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
 
@@ -79,6 +79,13 @@ class UserOut(BaseModel):
     updated_at: datetime | None = None
     last_sign_in_at: datetime | None = None
     user_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class DashboardResponse(BaseModel):
+    """Welcome message for an authenticated user."""
+
+    message: str
+    status: Literal["authenticated"] = "authenticated"
 
 
 class SessionTokens(BaseModel):

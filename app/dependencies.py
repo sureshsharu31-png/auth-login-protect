@@ -61,3 +61,11 @@ def get_current_session(
     access_token = credentials.credentials.strip()
     user = auth.verify_token(access_token)
     return AuthenticatedSession(user=user, access_token=access_token)
+
+
+def get_current_user(
+    session: AuthenticatedSession = Depends(get_current_session),
+) -> UserOut:
+    """Return only the verified user for routes that do not need the token."""
+
+    return session.user

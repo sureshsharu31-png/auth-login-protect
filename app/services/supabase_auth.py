@@ -207,3 +207,27 @@ class SupabaseAuthService:
         if user is None:
             raise InvalidTokenError
         return _to_user(user)
+
+    def logout(self, access_token: str) -> None:
+        """Revoke the Supabase session that issued this access token.
+
+        The SDK's admin.sign_out(jwt) call sends the user's own JWT as the
+        Authorization header, so the anon/publishable key is sufficient. No
+        service-role key is used.
+        """
+
+        try:
+            self._client.auth.admin.sign_out(
+                access_token,
+                scope=self._settings.logout_scope,
+            )
+        except (AuthInvalidJwtError, AuthSessionMissingError) as exc:
+            raise InvalidTokenError from exc
+        except AuthApiError as exc:
+            if _status(exc) == 429:
+                raise RateLimitError from exc
+            if (_status(exc) or 0) >= 500:
+                raise AuthServiceUnavailableError from exc
+            raise InvalidTokenError from exc
+        except (AuthRetryableError, AuthUnknownError, AuthError, Exception) as exc:
+            raise AuthServiceUnavailableError from exc

@@ -1,13 +1,9 @@
-"""Protected routes.
-
-The profile route verifies its Bearer token in Stage 3. The dashboard route
-is protected by the reusable dependencies added in Stage 4.
-"""
+"""Protected routes that need a verified Supabase user."""
 
 from fastapi import APIRouter, Depends
 
-from app.dependencies import AuthenticatedSession, get_current_session
-from app.schemas import UserOut
+from app.dependencies import get_current_user
+from app.schemas import DashboardResponse, UserOut
 
 router = APIRouter(prefix="/protected", tags=["Protected"])
 
@@ -21,16 +17,24 @@ router = APIRouter(prefix="/protected", tags=["Protected"])
         "matching user profile."
     ),
 )
-def profile(
-    session: AuthenticatedSession = Depends(get_current_session),
-) -> UserOut:
-    return session.user
+def profile(current_user: UserOut = Depends(get_current_user)) -> UserOut:
+    return current_user
 
 
 @router.get(
     "/dashboard",
+    response_model=DashboardResponse,
     summary="Read the current user dashboard",
-    description="Returns a welcome message for the authenticated user.",
+    description=(
+        "Verify the Bearer access token and return a personalized dashboard "
+        "welcome message."
+    ),
 )
-def dashboard() -> dict[str, str]:
-    return {"message": "Dashboard route placeholder."}
+def dashboard(
+    current_user: UserOut = Depends(get_current_user),
+) -> DashboardResponse:
+    name = current_user.email or "user"
+    return DashboardResponse(
+        message=f"Welcome to your personal dashboard, {name}!",
+        status="authenticated",
+    )

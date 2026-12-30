@@ -1,8 +1,8 @@
 """Authentication routes: signup and login."""
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Response, status
 
-from app.dependencies import get_auth_service
+from app.dependencies import AuthenticatedSession, get_auth_service, get_current_session
 from app.schemas import LoginRequest, LoginResponse, SignupRequest, SignupResponse
 from app.services.supabase_auth import SupabaseAuthService
 
@@ -69,3 +69,22 @@ def login(
         expires_at=result.session.expires_at,
         user=result.user,
     )
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    response_model=None,
+    summary="Log out and revoke the current session",
+    description=(
+        "Verify the Bearer access token, then revoke the Supabase session. "
+        "Returns 204 No Content on success."
+    ),
+)
+def logout(
+    session: AuthenticatedSession = Depends(get_current_session),
+    auth: SupabaseAuthService = Depends(get_auth_service),
+) -> Response:
+    auth.logout(session.access_token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

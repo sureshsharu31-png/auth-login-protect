@@ -63,6 +63,12 @@ class LoginRequest(BaseModel):
     )
 
 
+class PublicInfoResponse(BaseModel):
+    """Public welcome message."""
+
+    message: str
+
+
 class UserOut(BaseModel):
     """Safe public representation of a Supabase Auth user."""
 

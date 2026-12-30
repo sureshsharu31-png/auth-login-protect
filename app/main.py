@@ -7,7 +7,7 @@ from fastapi import FastAPI
 
 from app.config import APP_NAME, APP_VERSION, get_settings
 from app.error_handlers import register_exception_handlers
-from app.routers import auth
+from app.routers import auth, protected, public
 
 
 @asynccontextmanager
@@ -28,6 +28,8 @@ def create_app() -> FastAPI:
     )
     register_exception_handlers(application)
     application.include_router(auth.router)
+    application.include_router(public.router)
+    application.include_router(protected.router)
 
     @application.get("/", tags=["System"], summary="API root")
     def root() -> dict[str, str]:

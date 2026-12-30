@@ -9,6 +9,35 @@ from app.config import APP_NAME, APP_VERSION, get_settings
 from app.error_handlers import register_exception_handlers
 from app.routers import auth, protected, public
 
+API_DESCRIPTION = """
+Authentication and route protection API backed by **Supabase Auth**.
+
+## Quick start
+
+1. Call `POST /auth/signup` to create an account.
+2. Call `POST /auth/login` and copy the `access_token`.
+3. Click **Authorize** and paste the token into the **BearerAuth** field.
+   Paste only the token; Swagger UI adds the `Bearer ` prefix.
+4. Call `GET /protected/profile`, `GET /protected/dashboard`, or
+   `POST /auth/logout`.
+
+All tokens are verified by Supabase Auth. The API never decodes JWT claims
+locally. Errors always use the shape `{"error": "..."}`.
+""".strip()
+
+OPENAPI_TAGS = [
+    {"name": "System", "description": "Root and health check endpoints."},
+    {
+        "name": "Authentication",
+        "description": "Signup, login, and session logout.",
+    },
+    {"name": "Public", "description": "Endpoints that need no token."},
+    {
+        "name": "Protected",
+        "description": "Endpoints that need `Authorization: Bearer <access_token>`.",
+    },
+]
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -24,6 +53,14 @@ def create_app() -> FastAPI:
     application = FastAPI(
         title=APP_NAME,
         version=APP_VERSION,
+        description=API_DESCRIPTION,
+        openapi_tags=OPENAPI_TAGS,
+        docs_url="/docs",
+        redoc_url="/redoc",
+        swagger_ui_parameters={
+            "persistAuthorization": True,
+            "displayRequestDuration": True,
+        },
         lifespan=lifespan,
     )
     register_exception_handlers(application)

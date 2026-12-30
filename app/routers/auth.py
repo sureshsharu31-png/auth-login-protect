@@ -1,12 +1,36 @@
-"""Authentication routes: signup and login."""
+"""Authentication routes: signup, login, and logout."""
 
 from fastapi import APIRouter, Depends, Response, status
 
-from app.dependencies import AuthenticatedSession, get_auth_service, get_current_session
-from app.schemas import LoginRequest, LoginResponse, SignupRequest, SignupResponse
+from app.dependencies import (
+    AuthenticatedSession,
+    get_auth_service,
+    get_current_session,
+)
+from app.schemas import (
+    ErrorResponse,
+    LoginRequest,
+    LoginResponse,
+    SignupRequest,
+    SignupResponse,
+    ValidationErrorResponse,
+)
 from app.services.supabase_auth import SupabaseAuthService
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+_VALIDATION_RESPONSE = {
+    "model": ValidationErrorResponse,
+    "description": "Request body is invalid.",
+}
+_RATE_LIMIT_RESPONSE = {
+    "model": ErrorResponse,
+    "description": "Too many requests. Try again later.",
+}
+_UNAVAILABLE_RESPONSE = {
+    "model": ErrorResponse,
+    "description": "Supabase Auth is temporarily unavailable.",
+}
 
 
 @router.post(
@@ -19,6 +43,19 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
         "confirmation is disabled, the response includes a session. When it "
         "is enabled, `session` is null until the user confirms the email."
     ),
+    responses={
+        400: {
+            "model": ErrorResponse,
+            "description": "Supabase rejected the signup request.",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "An account with this email already exists.",
+        },
+        422: _VALIDATION_RESPONSE,
+        429: _RATE_LIMIT_RESPONSE,
+        503: _UNAVAILABLE_RESPONSE,
+    },
 )
 def signup(
     payload: SignupRequest,
@@ -52,6 +89,19 @@ def signup(
         "Authenticate with email and password. Send the returned "
         "`access_token` as `Authorization: Bearer <token>`."
     ),
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Invalid email or password.",
+        },
+        403: {
+            "model": ErrorResponse,
+            "description": "Email address has not been confirmed.",
+        },
+        422: _VALIDATION_RESPONSE,
+        429: _RATE_LIMIT_RESPONSE,
+        503: _UNAVAILABLE_RESPONSE,
+    },
 )
 def login(
     payload: LoginRequest,
@@ -81,6 +131,14 @@ def login(
         "Verify the Bearer access token, then revoke the Supabase session. "
         "Returns 204 No Content on success."
     ),
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Access token is missing, invalid, or expired.",
+        },
+        429: _RATE_LIMIT_RESPONSE,
+        503: _UNAVAILABLE_RESPONSE,
+    },
 )
 def logout(
     session: AuthenticatedSession = Depends(get_current_session),

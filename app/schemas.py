@@ -63,6 +63,26 @@ class LoginRequest(BaseModel):
     )
 
 
+class ErrorResponse(BaseModel):
+    """Standard error body."""
+
+    error: str
+
+
+class ValidationErrorDetail(BaseModel):
+    """One invalid request field."""
+
+    field: str
+    message: str
+    type: str
+
+
+class ValidationErrorResponse(ErrorResponse):
+    """Validation error body with field details."""
+
+    details: list[ValidationErrorDetail]
+
+
 class PublicInfoResponse(BaseModel):
     """Public welcome message."""
 

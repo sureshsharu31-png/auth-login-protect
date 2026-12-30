@@ -1,0 +1,6 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "live: runs against a real Supabase project; requires RUN_LIVE_SUPABASE_TESTS=1",
+]

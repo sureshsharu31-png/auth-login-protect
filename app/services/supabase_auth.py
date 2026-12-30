@@ -10,7 +10,6 @@ from typing import Any
 from supabase import Client, create_client
 from supabase_auth.errors import (
     AuthApiError,
-    AuthError,
     AuthInvalidJwtError,
     AuthRetryableError,
     AuthSessionMissingError,
@@ -130,7 +129,9 @@ class SupabaseAuthService:
             if (_status(exc) or 0) >= 500:
                 raise AuthServiceUnavailableError from exc
             raise SignupFailedError from exc
-        except (AuthRetryableError, AuthUnknownError, AuthError, Exception) as exc:
+        except (AuthRetryableError, AuthUnknownError) as exc:
+            raise AuthServiceUnavailableError from exc
+        except Exception as exc:
             raise AuthServiceUnavailableError from exc
 
         user = getattr(response, "user", None)
@@ -166,7 +167,9 @@ class SupabaseAuthService:
             if (_status(exc) or 0) >= 500:
                 raise AuthServiceUnavailableError from exc
             raise InvalidCredentialsError from exc
-        except (AuthRetryableError, AuthUnknownError, AuthError, Exception) as exc:
+        except (AuthRetryableError, AuthUnknownError) as exc:
+            raise AuthServiceUnavailableError from exc
+        except Exception as exc:
             raise AuthServiceUnavailableError from exc
 
         user = getattr(response, "user", None)
@@ -200,7 +203,9 @@ class SupabaseAuthService:
             # Supabase returns 400/401/403/404 for malformed, expired, revoked,
             # or unknown-user tokens. All of these are authentication failures.
             raise InvalidTokenError from exc
-        except (AuthRetryableError, AuthUnknownError, AuthError, Exception) as exc:
+        except (AuthRetryableError, AuthUnknownError) as exc:
+            raise AuthServiceUnavailableError from exc
+        except Exception as exc:
             raise AuthServiceUnavailableError from exc
 
         user = getattr(response, "user", None)
@@ -229,5 +234,7 @@ class SupabaseAuthService:
             if (_status(exc) or 0) >= 500:
                 raise AuthServiceUnavailableError from exc
             raise InvalidTokenError from exc
-        except (AuthRetryableError, AuthUnknownError, AuthError, Exception) as exc:
+        except (AuthRetryableError, AuthUnknownError) as exc:
+            raise AuthServiceUnavailableError from exc
+        except Exception as exc:
             raise AuthServiceUnavailableError from exc

@@ -1,0 +1,507 @@
+# Auth Login & Protect API
+
+A FastAPI authentication service backed by **Supabase Auth**. It provides signup, login, logout, a public info route, and JWT-protected profile and dashboard routes. Access tokens are verified by Supabase, and Swagger UI has an **Authorize** button for Bearer tokens.
+
+> **Verification note:** The default test suite uses a fake auth service and a fake Supabase SDK client. It does not call Supabase. Real Supabase behavior must be checked with the opt-in live test after you add your own project credentials.
+
+## Stage map
+
+This repository follows the seven stages of the FlyRank BE-03 “Auth – Login & Protect” assignment. Each stage has its own Git commit.
+
+| Stage | Assignment stage | What was added |
+|---|---|---|
+| 0 | Setup server and Supabase client | FastAPI app, settings, Supabase client wrapper, health route, `.env.example`, `.gitignore` |
+| 1 | Signup and login routes working | `POST /auth/signup`, `POST /auth/login`, validation, error handling, Supabase adapter |
+| 2 | Public route and unverified protected route | `GET /public/info`, initial `/protected/*` routes |
+| 3 | Profile route token verification | Bearer token extraction, `supabase.auth.get_user(token)` verification, verified profile route |
+| 4 | Auth middleware and logout endpoint | Reusable `get_current_user` dependency, protected dashboard, `POST /auth/logout` |
+| 5 | Swagger UI documentation with bearer auth | `BearerAuth` scheme, Authorize flow, documented status codes, OpenAPI tests |
+| 6 | Publish to GitHub and write README | Full test suite, Docker files, README, security checks, GitHub instructions |
+
+## Features
+
+- `POST /auth/signup` creates a Supabase Auth user with email and password.
+- `POST /auth/login` returns a Supabase access token, refresh token, expiry, and user.
+- `POST /auth/logout` verifies the Bearer token and revokes the session. It returns `204 No Content`.
+- `GET /public/info` is open to everyone.
+- `GET /protected/profile` returns the verified Supabase user.
+- `GET /protected/dashboard` returns a personalized dashboard message.
+- JWTs are verified server-side with `supabase.auth.get_user(token)`. The API does not decode claims locally.
+- Reusable FastAPI dependencies handle token extraction, verification, and the current user.
+- Swagger UI at `/docs` has a **BearerAuth** Authorize button and lock icons on protected routes.
+- All errors use one JSON shape: `{"error": "..."}`. Validation errors also include `details`.
+- No service-role key is used. Only the Supabase anon / publishable key is required.
+- `.env` is ignored by Git, Docker, and the build context.
+
+## Tech stack
+
+- Python 3.10+
+- FastAPI
+- Supabase Auth Python SDK (`supabase`)
+- JWT Bearer authentication through FastAPI `HTTPBearer`
+- Swagger UI / OpenAPI
+- Pytest and HTTPX
+- Docker and Docker Compose (optional)
+- Git and GitHub
+
+The pinned dependencies are the newest releases that still support Python 3.10.
+
+## Project structure
+
+```text
+auth-login-protect/
+├── app/
+│   ├── __init__.py
+│   ├── config.py              # Environment settings
+│   ├── dependencies.py        # Bearer scheme, current session, current user, auth service
+│   ├── error_handlers.py      # Uniform JSON errors
+│   ├── exceptions.py          # HTTP-aware application errors
+│   ├── main.py                # App factory, Swagger setup, routers
+│   ├── schemas.py             # Pydantic request and response models
+│   ├── routers/
+│   │   ├── auth.py            # signup, login, logout
+│   │   ├── protected.py       # profile, dashboard
+│   │   └── public.py          # public info
+│   └── services/
+│       └── supabase_auth.py   # All Supabase SDK calls and error mapping
+├── tests/
+│   ├── conftest.py            # Fake auth service and test fixtures
+│   ├── test_docs.py           # Swagger UI and OpenAPI checks
+│   ├── test_live_supabase.py  # Opt-in real Supabase test (skipped by default)
+│   ├── test_login.py
+│   ├── test_logout.py
+│   ├── test_protected.py
+│   ├── test_public_and_system.py
+│   ├── test_signup.py
+│   └── test_supabase_service.py
+├── .dockerignore
+├── .env.example
+├── .gitignore
+├── compose.yaml
+├── Dockerfile
+├── pyproject.toml
+├── requirements.txt
+├── requirements-dev.txt
+└── README.md
+```
+
+## Prerequisites
+
+- Python 3.10 or newer
+- A Supabase project (the free tier is sufficient)
+- Git
+- Docker Desktop or Docker Engine with Compose (only if you want to use Docker)
+
+## 1. Supabase setup (manual)
+
+These steps need your Supabase account. They cannot be done from this repository.
+
+1. Sign in at [supabase.com](https://supabase.com) and create a project.
+2. Open **Project Settings → API**.
+3. Copy the **Project URL**.
+4. Copy the **anon / publishable key**. Do not copy the `service_role` or secret key.
+5. Open **Authentication → Providers → Email** and make sure Email is enabled.
+6. Open **Authentication → URL Configuration** and set the Site URL to your app URL, or `http://localhost:8000` for local testing.
+7. Decide how email confirmation should work:
+   - **Confirmation disabled:** signup immediately returns a session with an access token. This is the easiest setup for the full curl and Swagger flow.
+   - **Confirmation enabled:** signup returns `"session": null` and a message. Login returns `403` until the user confirms the email.
+8. Optional: check **Authentication → Providers → Email** for password rules. Supabase may enforce its own password policy or leaked-password protection in addition to this API's validation.
+
+No SQL tables or migrations are needed. Supabase Auth stores the users.
+
+## 2. Local setup
+
+Run these commands from the `auth-login-protect` folder.
+
+**macOS / Linux**
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env
+```
+
+**Windows PowerShell**
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+Copy-Item .env.example .env
+```
+
+Open `.env` and fill in your real values:
+
+```env
+SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_KEY=your-supabase-anon-or-publishable-key
+LOGOUT_SCOPE=global
+```
+
+`requirements-dev.txt` includes the app dependencies plus pytest and HTTPX. Use `pip install -r requirements.txt` for runtime only.
+
+## 3. Run the API
+
+```bash
+uvicorn app.main:app --reload --port 8000
+```
+
+Open these URLs:
+
+- Swagger UI: <http://127.0.0.1:8000/docs>
+- ReDoc: <http://127.0.0.1:8000/redoc>
+- OpenAPI JSON: <http://127.0.0.1:8000/openapi.json>
+- Health check: <http://127.0.0.1:8000/health>
+- Public info: <http://127.0.0.1:8000/public/info>
+
+The app validates its settings at startup. If `SUPABASE_URL` or `SUPABASE_KEY` is missing or invalid, startup fails instead of serving broken auth routes.
+
+## Environment variables
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `SUPABASE_URL` | Yes | — | Supabase project URL, for example `https://abc123.supabase.co` |
+| `SUPABASE_KEY` | Yes | — | Supabase anon / publishable key. `SUPABASE_ANON_KEY` and `SUPABASE_PUBLISHABLE_KEY` are also accepted as aliases |
+| `LOGOUT_SCOPE` | No | `global` | Supabase logout scope: `global`, `local`, or `others` |
+| `RUN_LIVE_SUPABASE_TESTS` | No | unset | Set to `1` only when running the opt-in live test |
+
+`SUPABASE_KEY` is stored as a secret value and is never logged or returned. Use only an anon or publishable key. Never use a `service_role` or secret key in this project.
+
+## API reference
+
+| Method | Path | Auth | Success | Main errors |
+|---|---|---|---|---|
+| `GET` | `/` | None | `200` service links | — |
+| `GET` | `/health` | None | `200 {"status": "ok"}` | — |
+| `GET` | `/public/info` | None | `200` public message | — |
+| `POST` | `/auth/signup` | None | `201` user and optional session | `400`, `409`, `422`, `429`, `503` |
+| `POST` | `/auth/login` | None | `200` tokens and user | `401`, `403`, `422`, `429`, `503` |
+| `POST` | `/auth/logout` | Bearer | `204` no body | `401`, `429`, `503` |
+| `GET` | `/protected/profile` | Bearer | `200` user profile | `401`, `429`, `503` |
+| `GET` | `/protected/dashboard` | Bearer | `200` dashboard message | `401`, `429`, `503` |
+
+### Request bodies
+
+**Signup**
+
+```json
+{
+  "email": "user@example.com",
+  "password": "CorrectHorse1",
+  "metadata": {
+    "display_name": "Ada"
+  }
+}
+```
+
+- `email` must be a valid email address.
+- `password` must have 8 to 128 characters and must not be blank spaces.
+- `metadata` is optional. It accepts up to 20 string keys. Each key is 1 to 50 characters and each value is at most 500 characters.
+- Unknown fields are rejected with `422`.
+
+**Login**
+
+```json
+{
+  "email": "user@example.com",
+  "password": "CorrectHorse1"
+}
+```
+
+### Response examples
+
+**Signup when Supabase returns a session**
+
+```json
+{
+  "message": "Signup successful. Use the access token to call protected endpoints.",
+  "user": {
+    "id": "11111111-1111-1111-1111-111111111111",
+    "email": "user@example.com",
+    "email_confirmed_at": "2026-01-02T03:04:05Z",
+    "created_at": "2026-01-02T03:04:05Z",
+    "updated_at": null,
+    "last_sign_in_at": null,
+    "user_metadata": {"display_name": "Ada"}
+  },
+  "session": {
+    "access_token": "eyJ...",
+    "refresh_token": "v1...",
+    "token_type": "bearer",
+    "expires_in": 3600,
+    "expires_at": 4102444800
+  }
+}
+```
+
+When Supabase requires email confirmation, `session` is `null` and the message tells the user to confirm the email.
+
+**Login**
+
+```json
+{
+  "access_token": "eyJ...",
+  "refresh_token": "v1...",
+  "token_type": "bearer",
+  "expires_in": 3600,
+  "expires_at": 4102444800,
+  "user": {
+    "id": "11111111-1111-1111-1111-111111111111",
+    "email": "user@example.com",
+    "email_confirmed_at": "2026-01-02T03:04:05Z",
+    "created_at": "2026-01-02T03:04:05Z",
+    "updated_at": null,
+    "last_sign_in_at": "2026-01-03T03:04:05Z",
+    "user_metadata": {"display_name": "Ada"}
+  }
+}
+```
+
+**Profile**
+
+```json
+{
+  "id": "11111111-1111-1111-1111-111111111111",
+  "email": "user@example.com",
+  "email_confirmed_at": "2026-01-02T03:04:05Z",
+  "created_at": "2026-01-02T03:04:05Z",
+  "updated_at": null,
+  "last_sign_in_at": "2026-01-03T03:04:05Z",
+  "user_metadata": {"display_name": "Ada"}
+}
+```
+
+**Dashboard**
+
+```json
+{
+  "message": "Welcome to your personal dashboard, user@example.com!",
+  "status": "authenticated"
+}
+```
+
+## Swagger UI
+
+1. Start the API and open <http://127.0.0.1:8000/docs>.
+2. Call `POST /auth/signup`, then `POST /auth/login`.
+3. Copy `access_token` from the login response.
+4. Click **Authorize**.
+5. Paste only the token into the **BearerAuth** field. Do not type `Bearer`; Swagger adds it.
+6. Click **Authorize**, then **Close**.
+7. Call `GET /protected/profile`, `GET /protected/dashboard`, or `POST /auth/logout`.
+
+Swagger keeps the token while the page is open (`persistAuthorization`). Lock icons mark the routes that need a Bearer token.
+
+## End-to-end curl walkthrough
+
+Start the API first, then run these commands in a second terminal.
+
+```bash
+# 1. Create a user.
+curl -i -X POST http://127.0.0.1:8000/auth/signup \
+  -H "Content-Type: application/json" \
+  -d '{"email":"user@example.com","password":"CorrectHorse1"}'
+
+# 2. Log in and copy the access_token from the response.
+curl -s -X POST http://127.0.0.1:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"user@example.com","password":"CorrectHorse1"}'
+
+# 3. Put the token in a shell variable.
+export TOKEN="paste-access-token-here"
+
+# 4. Public route: no token.
+curl -i http://127.0.0.1:8000/public/info
+
+# 5. Protected profile.
+curl -i http://127.0.0.1:8000/protected/profile \
+  -H "Authorization: Bearer $TOKEN"
+
+# 6. Protected dashboard.
+curl -i http://127.0.0.1:8000/protected/dashboard \
+  -H "Authorization: Bearer $TOKEN"
+
+# 7. Missing and invalid tokens should both return 401.
+curl -i http://127.0.0.1:8000/protected/profile
+curl -i http://127.0.0.1:8000/protected/profile \
+  -H "Authorization: Bearer not-a-real-token"
+
+# 8. Logout. This revokes the session and returns 204.
+curl -i -X POST http://127.0.0.1:8000/auth/logout \
+  -H "Authorization: Bearer $TOKEN"
+
+# 9. The old token should now return 401.
+curl -i http://127.0.0.1:8000/protected/profile \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+On Windows PowerShell, use `$env:TOKEN = "paste-access-token-here"` and `curl.exe` with the same headers.
+
+If signup returns `"session": null`, email confirmation is enabled. Confirm the user through the email or Supabase Dashboard before login, or disable confirmation for local testing.
+
+## Validation and error responses
+
+Every error uses this shape:
+
+```json
+{
+  "error": "Human-readable message"
+}
+```
+
+Validation errors add field details:
+
+```json
+{
+  "error": "Validation failed",
+  "details": [
+    {
+      "field": "body.email",
+      "message": "value is not a valid email address",
+      "type": "value_error"
+    }
+  ]
+}
+```
+
+| Status | When it is used |
+|---|---|
+| `400` | Supabase rejected signup, for example signups are disabled |
+| `401` | Wrong login credentials; missing, invalid, expired, or revoked access token |
+| `403` | Login attempted before the email address is confirmed |
+| `404` | Unknown route |
+| `405` | Wrong HTTP method |
+| `409` | Signup email already exists |
+| `422` | Request validation failed, or Supabase rejected a weak password |
+| `429` | Supabase Auth rate limit. Response includes `Retry-After: 60` |
+| `500` | Unexpected server error. Details are logged server-side and not returned |
+| `503` | Supabase Auth is unavailable or returned an invalid response |
+
+Protected routes return `WWW-Authenticate: Bearer` with `401`. Provider error text, stack traces, and tokens are never returned to the client.
+
+## Security notes
+
+- `.env` is ignored by `.gitignore`, `.dockerignore`, and the Docker build. Only `.env.example` is committed.
+- Only the Supabase anon / publishable key is used. No `service_role` key is read, stored, or required.
+- Access tokens are checked by Supabase Auth with `get_user(token)`. The app does not decode and trust JWT claims locally.
+- The token must have three non-empty JWT parts and be at most 8192 characters before it is sent to Supabase.
+- Logout calls the Supabase Python SDK method `auth.admin.sign_out(user_jwt, scope)`. This is the same call the SDK's own `sign_out` uses: the user's JWT authorizes the revocation, so the anon key is enough.
+- Error messages use a generic, safe text. Provider details stay in the service layer.
+- The password is sent to Supabase Auth and is never returned or logged by this app.
+- CORS is not enabled. Add FastAPI CORS middleware only if a browser app on another origin must call this API.
+
+## Tests
+
+Run the default suite from the project root:
+
+```bash
+pytest
+```
+
+The default suite does not need Supabase credentials and does not call Supabase. It covers:
+
+- signup success, email-confirmation mode, duplicate email, weak password, invalid input, rate limit, and provider outage
+- login success, wrong password, unknown email, unconfirmed email, invalid input, rate limit, and provider outage
+- public and health routes
+- missing, malformed, wrong-scheme, invalid, expired, revoked, and unavailable-token cases
+- profile and dashboard access with valid tokens
+- logout success, `204` body, revocation, repeat logout, and invalid token
+- service adapter calls to `sign_up`, `sign_in_with_password`, `get_user`, and `admin.sign_out`
+- mapping of Supabase errors to safe HTTP statuses
+- Swagger UI, `BearerAuth`, security requirements, and documented responses
+- uniform JSON errors for 404, 405, and malformed JSON
+
+Run the docs checks only:
+
+```bash
+pytest tests/test_docs.py
+```
+
+### Live Supabase test (optional, skipped by default)
+
+`tests/test_live_supabase.py` is the only test that calls real Supabase. It is skipped unless you opt in:
+
+```bash
+# macOS / Linux
+RUN_LIVE_SUPABASE_TESTS=1 pytest -m live -s
+
+# Windows PowerShell
+$env:RUN_LIVE_SUPABASE_TESTS="1"; pytest -m live -s
+```
+
+It reads `SUPABASE_URL` and `SUPABASE_KEY` from the shell or from `.env`. It creates a real user with a random `@example.com` address, then tests signup, login, profile, dashboard, an invalid token, logout, and access after logout. If email confirmation is enabled, the test skips after signup. Remove test users in **Authentication → Users** in the Supabase Dashboard when you finish.
+
+This live test is not proof for your project until you run it with your own credentials and see it pass.
+
+## Docker
+
+Docker is optional. The image runs as a non-root user, reads secrets from `.env` at runtime, and has a health check on `/health`.
+
+```bash
+cp .env.example .env
+# Fill in .env with your Supabase URL and anon / publishable key.
+docker compose up --build
+```
+
+Then open <http://127.0.0.1:8000/docs>. Check container health with:
+
+```bash
+docker compose ps
+```
+
+Stop the service with:
+
+```bash
+docker compose down
+```
+
+Build and run without Compose:
+
+```bash
+docker build -t auth-login-protect .
+docker run --rm -p 8000:8000 --env-file .env auth-login-protect
+```
+
+Do not copy `.env` into the image. The `.dockerignore` file excludes it.
+
+## Git history and GitHub publishing
+
+This folder is its own Git repository. Check the stage commits with:
+
+```bash
+git log --oneline --decorate
+```
+
+Check that `.env` is ignored:
+
+```bash
+git check-ignore -v .env
+```
+
+No GitHub remote is configured in this project. To publish it, create an empty repository on GitHub, then run:
+
+```bash
+git remote add origin https://github.com/<your-user>/<your-repo>.git
+git push -u origin main
+```
+
+Only push after you check `git status` and `git log`. Never commit `.env`.
+
+## Manual checklist
+
+- [ ] Create a Supabase project.
+- [ ] Copy the Project URL and anon / publishable key into `.env`.
+- [ ] Confirm the Email provider is enabled.
+- [ ] Choose the email confirmation setting.
+- [ ] Run `pytest` and confirm all default tests pass.
+- [ ] Run `uvicorn app.main:app --reload --port 8000`.
+- [ ] Open `/docs`, log in, click **Authorize**, and test the protected routes.
+- [ ] Test signup, login, profile, dashboard, and logout with real credentials.
+- [ ] Optional: run the live Supabase test.
+- [ ] Optional: run `docker compose up --build`.
+- [ ] Create a GitHub repository and push `main`.
+
+## Scope notes
+
+This project covers the assignment's authentication flow only. It does not add a refresh-token endpoint, password reset, email templates, roles, a database table, or CORS. Access tokens can be renewed by logging in again.

@@ -6,6 +6,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.config import APP_NAME, APP_VERSION, get_settings
+from app.error_handlers import register_exception_handlers
+from app.routers import auth
 
 
 @asynccontextmanager
@@ -24,6 +26,8 @@ def create_app() -> FastAPI:
         version=APP_VERSION,
         lifespan=lifespan,
     )
+    register_exception_handlers(application)
+    application.include_router(auth.router)
 
     @application.get("/", tags=["System"], summary="API root")
     def root() -> dict[str, str]:

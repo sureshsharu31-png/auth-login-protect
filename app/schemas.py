@@ -1,0 +1,107 @@
+"""Pydantic request and response models."""
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
+
+
+class SignupRequest(BaseModel):
+    """Credentials for creating a Supabase Auth user."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr = Field(description="User email address.")
+    password: SecretStr = Field(
+        min_length=8,
+        max_length=128,
+        description="Password with 8 to 128 characters.",
+    )
+    metadata: dict[str, str] | None = Field(
+        default=None,
+        description="Optional user metadata, stored by Supabase as user_metadata.",
+    )
+
+    @field_validator("password")
+    @classmethod
+    def password_must_not_be_blank(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("Password must not be blank.")
+        return value
+
+    @field_validator("metadata")
+    @classmethod
+    def validate_metadata(
+        cls, value: dict[str, str] | None
+    ) -> dict[str, str] | None:
+        if value is None:
+            return None
+        if len(value) > 20:
+            raise ValueError("metadata can contain at most 20 keys.")
+        for key, item in value.items():
+            if not key.strip() or len(key) > 50:
+                raise ValueError(
+                    "Each metadata key must contain 1 to 50 characters."
+                )
+            if len(item) > 500:
+                raise ValueError(
+                    "Each metadata value must contain at most 500 characters."
+                )
+        return value
+
+
+class LoginRequest(BaseModel):
+    """Credentials for password login."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr = Field(description="User email address.")
+    password: SecretStr = Field(
+        min_length=1,
+        max_length=128,
+        description="User password.",
+    )
+
+
+class UserOut(BaseModel):
+    """Safe public representation of a Supabase Auth user."""
+
+    id: str
+    email: EmailStr | None = None
+    email_confirmed_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    last_sign_in_at: datetime | None = None
+    user_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class SessionTokens(BaseModel):
+    """Token pair returned by Supabase Auth."""
+
+    access_token: str = Field(repr=False)
+    refresh_token: str = Field(repr=False)
+    token_type: str = "bearer"
+    expires_in: int
+    expires_at: int | None = None
+
+
+class SignupResponse(BaseModel):
+    """Result of a signup request.
+
+    ``session`` is null when Supabase requires email confirmation first.
+    """
+
+    message: str
+    user: UserOut
+    session: SessionTokens | None = None
+
+
+class LoginResponse(BaseModel):
+    """Result of a successful login."""
+
+    access_token: str = Field(repr=False)
+    refresh_token: str = Field(repr=False)
+    token_type: str = "bearer"
+    expires_in: int
+    expires_at: int | None = None
+    user: UserOut

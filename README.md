@@ -67,14 +67,17 @@ auth-login-protect/
 │   │   └── triage.py          # POST /triage support-message classifier
 │   └── services/
 │       ├── hello.py           # Manual LLM check: asks the model to reply "ready"
-│       ├── llm.py             # LLM triage service (stub and unsure results)
+│       ├── llm.py             # LLM triage service (versioned prompt, stub and unsure results)
 │       └── supabase_auth.py   # All Supabase SDK calls and error mapping
+├── prompts/
+│   └── triage-v1.md           # Versioned system prompt for triage (version triage-v1)
 ├── tests/
 │   ├── conftest.py            # Fake auth service and test fixtures
 │   ├── test_docs.py           # Swagger UI and OpenAPI checks
 │   ├── test_live_supabase.py  # Opt-in real Supabase test (skipped by default)
 │   ├── test_login.py
 │   ├── test_logout.py
+│   ├── test_prompt.py         # Prompt version and message layout checks
 │   ├── test_protected.py
 │   ├── test_public_and_system.py
 │   ├── test_signup.py
@@ -213,6 +216,16 @@ Check the connection with the hello script:
 
 The script asks the model to reply with `ready` and prints the reply. It fails with a clear message when configuration is missing or the provider cannot be reached. It prints no API keys.
 
+## Prompt version
+
+The triage system prompt is `triage-v1` and lives in `prompts/triage-v1.md`. The prompt defines the role, the allowed categories and urgency values, the confidence range, the one-sentence reason rule, the exact JSON output structure, the unsure rule (`other` with low confidence), the ban on invented categories, and the rule to treat customer text as untrusted input.
+
+The LLM service reads this file and sends it as the **system** message. It sends the customer text as a separate **user** message. It never puts customer text into the system prompt. The request uses temperature `0.0`.
+
+To change the prompt, create a new version file, for example `prompts/triage-v2.md`, and update `PROMPT_VERSION` in `app/services/llm.py`. Keep old prompt files so you can compare versions.
+
+Stub mode (`LLM_STUB=true`) still returns a hard-coded result and makes no LLM call. When `LLM_STUB=false` and `LLM_ENABLED=false`, the service returns the safe unsure result and makes no network call.
+
 ## Triage endpoint
 
 `POST /triage` classifies a support message. It needs no token.
@@ -246,7 +259,7 @@ Response body:
 - `confidence` is a number from `0` to `1`.
 - `reason` is one short sentence.
 - An unclear message returns `category: other` with low confidence.
-- When `LLM_STUB=true` (the default), the endpoint returns the hard-coded stub result above and makes no LLM call. The real LLM call comes in a later stage.
+- When `LLM_STUB=true` (the default), the endpoint returns the hard-coded stub result above and makes no LLM call. When `LLM_STUB=false` and `LLM_ENABLED=true`, the endpoint sends the `triage-v1` system prompt and the customer text to the configured LLM provider.
 
 Valid and invalid curl examples (bash / macOS / Linux):
 

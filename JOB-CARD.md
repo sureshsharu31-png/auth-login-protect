@@ -70,5 +70,6 @@ messages. Do not guess a category.
 ## Stage status
 
 - Stage 0: job card, settings, LLM service structure, `.env.example`.
-- Stage 1 (current): `POST /triage`, input and output validation, stub mode, tests.
-- Later stages: prompt, real LLM call, repair logic, evaluation. Not built yet.
+- Stage 1: `POST /triage`, input and output validation, stub mode, tests.
+- Stage 2 (current): versioned prompt `prompts/triage-v1.md` (`triage-v1`), system and user messages kept separate, low temperature `0.0`, prompt tests.
+- Later stages: repair logic, evaluation. Not built yet.

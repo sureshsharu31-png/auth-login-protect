@@ -5,6 +5,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
 
+MAX_TRIAGE_TEXT_LENGTH = 2000
+
 
 class SignupRequest(BaseModel):
     """Credentials for creating a Supabase Auth user."""
@@ -61,6 +63,47 @@ class LoginRequest(BaseModel):
         max_length=128,
         description="User password.",
     )
+
+
+class TriageRequest(BaseModel):
+    """Support message to classify.
+
+    ``text`` is typed as any value here so the triage route can return
+    HTTP 400 with one clear message for missing, non-string, empty, or blank
+    input. The route checks the type and length itself.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: Any = Field(
+        default=None,
+        description="Support message written by a user (non-empty string).",
+    )
+
+
+class TriageResponse(BaseModel):
+    """Classification result for one support message."""
+
+    category: Literal["billing", "bug", "feature", "other"]
+    urgency: Literal["low", "normal", "high"]
+    confidence: float = Field(
+        ge=0.0,
+        le=1.0,
+        description="Confidence from 0 to 1.",
+    )
+    reason: str = Field(
+        min_length=1,
+        max_length=300,
+        description="One short sentence that explains the result.",
+    )
+
+    @field_validator("reason")
+    @classmethod
+    def reason_must_not_be_blank(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Reason must not be empty or blank.")
+        return stripped
 
 
 class ErrorResponse(BaseModel):

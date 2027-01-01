@@ -69,5 +69,6 @@ messages. Do not guess a category.
 
 ## Stage status
 
-- Stage 0 (current): job card, settings, LLM service structure, `.env.example`.
-- Later stages: wire `POST /triage`, prompt, real LLM call, tests. Not built yet.
+- Stage 0: job card, settings, LLM service structure, `.env.example`.
+- Stage 1 (current): `POST /triage`, input and output validation, stub mode, tests.
+- Later stages: prompt, real LLM call, repair logic, evaluation. Not built yet.

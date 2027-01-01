@@ -1,15 +1,16 @@
-"""LLM integration skeleton for support-message triage.
+"""LLM integration for support-message triage.
 
-Stage 0 only defines the structure. The real prompt, provider call, and the
-``POST /triage`` route are added in later stages. No network call is made here.
+Stage 1 adds the request/response flow and stub mode. The real prompt and
+provider call are added in later stages. No network call is made here.
 """
 
 from dataclasses import dataclass
+from typing import Literal
 
 from app.config import Settings
 
-TriageCategory = str  # "billing" | "bug" | "feature" | "other"
-TriageUrgency = str  # "low" | "normal" | "high"
+TriageCategory = Literal["billing", "bug", "feature", "other"]
+TriageUrgency = Literal["low", "normal", "high"]
 
 
 @dataclass(frozen=True)
@@ -22,7 +23,7 @@ class TriageResult:
     reason: str
 
 
-# Safe fallback used when the classifier is unsure, disabled, or in stub mode.
+# Safe fallback used when the classifier is unsure or not enabled yet.
 UNSURE_RESULT = TriageResult(
     category="other",
     urgency="normal",
@@ -30,22 +31,36 @@ UNSURE_RESULT = TriageResult(
     reason="The message does not clearly match a known category.",
 )
 
+# Hard-coded result returned in stub mode (LLM_STUB=true). No LLM call is made.
+STUB_RESULT = TriageResult(
+    category="other",
+    urgency="normal",
+    confidence=0.2,
+    reason="Stub mode is on, so the message was not sent to an LLM.",
+)
+
 
 class LLMTriageService:
-    """Placeholder service for support-message classification.
+    """Service for support-message classification.
 
-    The constructor only stores settings. Later stages add the LLM client and
-    the classification call. Keep API keys inside the settings object and never
-    log or return them.
+    The constructor only stores settings. Keep API keys inside the settings
+    object and never log or return them.
     """
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
     def classify(self, text: str) -> TriageResult:
-        """Return a safe "unsure" result until the LLM call is implemented."""
+        """Classify one message.
+
+        - Stub mode (LLM_STUB=true): return the hard-coded stub result.
+        - Otherwise: return the safe "unsure" result until the real LLM call
+          is added in a later stage.
+        """
 
         _ = text
+        if self._settings.llm_stub:
+            return STUB_RESULT
         return UNSURE_RESULT
 
     def _ensure_configured(self) -> None:

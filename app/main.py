@@ -7,7 +7,7 @@ from fastapi import FastAPI
 
 from app.config import APP_NAME, APP_VERSION, get_settings
 from app.error_handlers import register_exception_handlers
-from app.routers import auth, protected, public
+from app.routers import auth, protected, public, triage
 
 API_DESCRIPTION = """
 Authentication and route protection API backed by **Supabase Auth**.
@@ -32,9 +32,12 @@ OPENAPI_TAGS = [
         "description": "Signup, login, and session logout.",
     },
     {"name": "Public", "description": "Endpoints that need no token."},
-    {
-        "name": "Protected",
+    {"name": "Protected",
         "description": "Endpoints that need `Authorization: Bearer <access_token>`.",
+    },
+    {
+        "name": "Triage",
+        "description": "Support-message triage. Needs no token.",
     },
 ]
 
@@ -67,6 +70,7 @@ def create_app() -> FastAPI:
     application.include_router(auth.router)
     application.include_router(public.router)
     application.include_router(protected.router)
+    application.include_router(triage.router)
 
     @application.get("/", tags=["System"], summary="API root")
     def root() -> dict[str, str]:

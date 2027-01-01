@@ -23,6 +23,7 @@ This repository follows the seven stages of the FlyRank BE-03 “Auth – Login 
 - `POST /auth/signup` creates a Supabase Auth user with email and password.
 - `POST /auth/login` returns a Supabase access token, refresh token, expiry, and user.
 - `POST /auth/logout` verifies the Bearer token and revokes the session. It returns `204 No Content`.
+- `POST /triage` classifies a support message into `category`, `urgency`, `confidence`, and a short `reason`. It needs no token.
 - `GET /public/info` is open to everyone.
 - `GET /protected/profile` returns the verified Supabase user.
 - `GET /protected/dashboard` returns a personalized dashboard message.
@@ -62,10 +63,11 @@ auth-login-protect/
 │   ├── routers/
 │   │   ├── auth.py            # signup, login, logout
 │   │   ├── protected.py       # profile, dashboard
-│   │   └── public.py          # public info
+│   │   ├── public.py          # public info
+│   │   └── triage.py          # POST /triage support-message classifier
 │   └── services/
 │       ├── hello.py           # Manual LLM check: asks the model to reply "ready"
-│       ├── llm.py             # LLM triage service skeleton
+│       ├── llm.py             # LLM triage service (stub and unsure results)
 │       └── supabase_auth.py   # All Supabase SDK calls and error mapping
 ├── tests/
 │   ├── conftest.py            # Fake auth service and test fixtures
@@ -76,7 +78,8 @@ auth-login-protect/
 │   ├── test_protected.py
 │   ├── test_public_and_system.py
 │   ├── test_signup.py
-│   └── test_supabase_service.py
+│   ├── test_supabase_service.py
+│   └── test_triage.py         # POST /triage checks (validation and stub mode)
 ├── .dockerignore
 ├── .env.example
 ├── .gitignore
@@ -210,6 +213,91 @@ Check the connection with the hello script:
 
 The script asks the model to reply with `ready` and prints the reply. It fails with a clear message when configuration is missing or the provider cannot be reached. It prints no API keys.
 
+## Triage endpoint
+
+`POST /triage` classifies a support message. It needs no token.
+
+Request body:
+
+```json
+{
+  "text": "I was charged twice for my subscription."
+}
+```
+
+- `text` is required, must be a string, and must not be empty or blank spaces. Missing, non-string, empty, or blank text returns `400` and names the field `text`.
+- `text` can have at most 2000 characters. Longer text returns `400` and names the field `text`.
+- A missing JSON body returns `400` with a message about `text`.
+- Unknown fields or malformed JSON are rejected with `422`.
+
+Response body:
+
+```json
+{
+  "category": "other",
+  "urgency": "normal",
+  "confidence": 0.2,
+  "reason": "Stub mode is on, so the message was not sent to an LLM."
+}
+```
+
+- `category` is `billing`, `bug`, `feature`, or `other`.
+- `urgency` is `low`, `normal`, or `high`.
+- `confidence` is a number from `0` to `1`.
+- `reason` is one short sentence.
+- An unclear message returns `category: other` with low confidence.
+- When `LLM_STUB=true` (the default), the endpoint returns the hard-coded stub result above and makes no LLM call. The real LLM call comes in a later stage.
+
+Valid and invalid curl examples (bash / macOS / Linux):
+
+```bash
+# Valid: classify a support message.
+curl -i -X POST http://127.0.0.1:8000/triage \
+  -H "Content-Type: application/json" \
+  -d '{"text": "I was charged twice for my subscription."}'
+
+# Invalid: missing text (400).
+curl -i -X POST http://127.0.0.1:8000/triage \
+  -H "Content-Type: application/json" \
+  -d '{}'
+
+# Invalid: empty text (400).
+curl -i -X POST http://127.0.0.1:8000/triage \
+  -H "Content-Type: application/json" \
+  -d '{"text": ""}'
+
+# Invalid: text is not a string (400).
+curl -i -X POST http://127.0.0.1:8000/triage \
+  -H "Content-Type: application/json" \
+  -d '{"text": 123}'
+
+# Invalid: text is too long (400). Build 2001 characters.
+LONG_TEXT=$(python3 -c 'print("a" * 2001)')
+curl -i -X POST http://127.0.0.1:8000/triage \
+  -H "Content-Type: application/json" \
+  -d "{\"text\": \"$LONG_TEXT\"}"
+```
+
+Windows PowerShell:
+
+```powershell
+# Valid.
+curl.exe -i -X POST http://127.0.0.1:8000/triage `
+  -H "Content-Type: application/json" `
+  -d '{"text": "I was charged twice for my subscription."}'
+
+# Invalid: missing text (400).
+curl.exe -i -X POST http://127.0.0.1:8000/triage `
+  -H "Content-Type: application/json" `
+  -d '{}'
+
+# Invalid: text is too long (400).
+$long = "a" * 2001
+curl.exe -i -X POST http://127.0.0.1:8000/triage `
+  -H "Content-Type: application/json" `
+  -d "{""text"": ""$long""}"
+```
+
 ## API reference
 
 | Method | Path | Auth | Success | Main errors |
@@ -222,6 +310,7 @@ The script asks the model to reply with `ready` and prints the reply. It fails w
 | `POST` | `/auth/logout` | Bearer | `204` no body | `401`, `429`, `503` |
 | `GET` | `/protected/profile` | Bearer | `200` user profile | `401`, `429`, `503` |
 | `GET` | `/protected/dashboard` | Bearer | `200` dashboard message | `401`, `429`, `503` |
+| `POST` | `/triage` | None | `200` triage result | `400`, `422` |
 
 ### Request bodies
 
@@ -250,6 +339,16 @@ The script asks the model to reply with `ready` and prints the reply. It fails w
   "password": "CorrectHorse1"
 }
 ```
+
+**Triage**
+
+```json
+{
+  "text": "I was charged twice for my subscription."
+}
+```
+
+- `text` must be a string with 1 to 2000 characters and must not be blank spaces. Invalid `text` returns `400` with a message that names `text`.
 
 ### Response examples
 
@@ -409,7 +508,7 @@ Validation errors add field details:
 
 | Status | When it is used |
 |---|---|
-| `400` | Supabase rejected signup, for example signups are disabled |
+| `400` | Supabase rejected signup, for example signups are disabled; or triage `text` is missing, not a string, empty, blank, or too long |
 | `401` | Wrong login credentials; missing, invalid, expired, or revoked access token |
 | `403` | Login attempted before the email address is confirmed |
 | `404` | Unknown route |

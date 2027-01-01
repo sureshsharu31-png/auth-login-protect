@@ -9,6 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.config import Settings, get_settings
 from app.exceptions import AccessTokenRequiredError
 from app.schemas import UserOut
+from app.services.llm import LLMTriageService
 from app.services.supabase_auth import SupabaseAuthService
 
 bearer_scheme = HTTPBearer(
@@ -69,3 +70,11 @@ def get_current_user(
     """Return only the verified user for routes that do not need the token."""
 
     return session.user
+
+
+def get_triage_service(
+    settings: Settings = Depends(get_settings),
+) -> LLMTriageService:
+    """Return a triage service built from the current settings."""
+
+    return LLMTriageService(settings)

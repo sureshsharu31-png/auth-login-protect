@@ -75,3 +75,22 @@ class RateLimitError(APIError):
 class AuthServiceUnavailableError(APIError):
     status_code = 503
     default_message = "Authentication service is temporarily unavailable."
+
+
+class TriageTextInvalidError(APIError):
+    status_code = 400
+    default_message = (
+        "Field 'text' is required and must be a non-empty string."
+    )
+
+
+class TriageTextEmptyError(APIError):
+    status_code = 400
+    default_message = "Field 'text' must not be empty or blank."
+
+
+class TriageTextTooLongError(APIError):
+    status_code = 400
+    default_message = (
+        "Field 'text' is too long. Maximum length is 2000 characters."
+    )

@@ -38,6 +38,7 @@ This repository follows the seven stages of the FlyRank BE-03 “Auth – Login 
 - Python 3.10+
 - FastAPI
 - Supabase Auth Python SDK (`supabase`)
+- OpenAI-compatible Python SDK (`openai`) for the LLM integration
 - JWT Bearer authentication through FastAPI `HTTPBearer`
 - Swagger UI / OpenAPI
 - Pytest and HTTPX
@@ -63,6 +64,8 @@ auth-login-protect/
 │   │   ├── protected.py       # profile, dashboard
 │   │   └── public.py          # public info
 │   └── services/
+│       ├── hello.py           # Manual LLM check: asks the model to reply "ready"
+│       ├── llm.py             # LLM triage service skeleton
 │       └── supabase_auth.py   # All Supabase SDK calls and error mapping
 ├── tests/
 │   ├── conftest.py            # Fake auth service and test fixtures
@@ -77,6 +80,7 @@ auth-login-protect/
 ├── .dockerignore
 ├── .env.example
 ├── .gitignore
+├── JOB-CARD.md
 ├── compose.yaml
 ├── Dockerfile
 ├── pyproject.toml
@@ -165,8 +169,46 @@ The app validates its settings at startup. If `SUPABASE_URL` or `SUPABASE_KEY` i
 | `SUPABASE_KEY` | Yes | — | Supabase anon / publishable key. `SUPABASE_ANON_KEY` and `SUPABASE_PUBLISHABLE_KEY` are also accepted as aliases |
 | `LOGOUT_SCOPE` | No | `global` | Supabase logout scope: `global`, `local`, or `others` |
 | `RUN_LIVE_SUPABASE_TESTS` | No | unset | Set to `1` only when running the opt-in live test |
+| `LLM_BASE_URL` | No | empty | Base URL of an OpenAI-compatible LLM API |
+| `LLM_API_KEY` | No | empty | API key for the LLM provider (stored as a secret) |
+| `LLM_MODEL` | No | empty | Model name to call |
+| `LLM_STUB` | No | `true` | `true` uses a local stub with no network calls |
+| `LLM_ENABLED` | No | `false` | `true` enables real LLM calls |
 
 `SUPABASE_KEY` is stored as a secret value and is never logged or returned. Use only an anon or publishable key. Never use a `service_role` or secret key in this project.
+
+## Switch LLM providers
+
+The LLM integration is OpenAI-compatible. To switch providers, change only these three variables in `.env`:
+
+| Variable | What to set | Example |
+|---|---|---|
+| `LLM_BASE_URL` | The provider's OpenAI-compatible base URL | `https://api.openai.com/v1` |
+| `LLM_API_KEY` | The API key from that provider | your key, never committed |
+| `LLM_MODEL` | A model name that the provider offers | a model ID from the provider's docs |
+
+No code change is needed. Any provider that speaks the OpenAI chat completions API works, for example OpenAI, Groq, OpenRouter, Together, or a local server such as Ollama or LM Studio.
+
+Steps:
+
+1. Copy the provider's base URL into `LLM_BASE_URL`.
+2. Copy the provider's API key into `LLM_API_KEY` in `.env`. Do not put it in code or Git.
+3. Set `LLM_MODEL` to a model name the provider supports.
+4. Keep `LLM_STUB=true` and `LLM_ENABLED=false` until you want real LLM calls.
+
+Check the connection with the hello script:
+
+```bash
+# macOS / Linux
+.venv/bin/python -m app.services.hello
+```
+
+```powershell
+# Windows PowerShell
+.\.venv\Scripts\python.exe -m app.services.hello
+```
+
+The script asks the model to reply with `ready` and prints the reply. It fails with a clear message when configuration is missing or the provider cannot be reached. It prints no API keys.
 
 ## API reference
 

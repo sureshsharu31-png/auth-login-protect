@@ -45,6 +45,33 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("LOGOUT_SCOPE", "logout_scope"),
         description="Scope passed to Supabase Auth when logging out.",
     )
+    # LLM settings for support-message triage. All are optional in Stage 0 so
+    # the existing authentication routes keep working without LLM values.
+    llm_base_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("LLM_BASE_URL", "llm_base_url"),
+        description="Base URL of the OpenAI-compatible LLM API.",
+    )
+    llm_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        validation_alias=AliasChoices("LLM_API_KEY", "llm_api_key"),
+        description="API key for the LLM provider. Never commit a real key.",
+    )
+    llm_model: str = Field(
+        default="",
+        validation_alias=AliasChoices("LLM_MODEL", "llm_model"),
+        description="Model name used for triage classification.",
+    )
+    llm_stub: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("LLM_STUB", "llm_stub"),
+        description="When true, use a local stub with no network calls.",
+    )
+    llm_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("LLM_ENABLED", "llm_enabled"),
+        description="When true, allow calls to the LLM provider.",
+    )
 
 
 @lru_cache(maxsize=1)

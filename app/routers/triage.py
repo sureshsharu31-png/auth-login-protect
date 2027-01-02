@@ -27,7 +27,10 @@ router = APIRouter(tags=["Triage"])
     description=(
         "Classify a support message into a category, urgency, confidence, "
         "and a short reason. When `LLM_STUB=true`, the endpoint returns a "
-        "hard-coded stub result and makes no LLM call. When the LLM output is "
+        "hard-coded stub result and makes no LLM call. When `LLM_ENABLED=false`, "
+        "the kill switch returns the safe unsure result and makes no provider "
+        "call. Provider requests use a 30 second timeout by default and retry "
+        "only timeout, HTTP 429, and HTTP 5xx failures. When the LLM output is "
         "not valid, the service makes one repair request. If the repair also "
         "fails, the endpoint returns 422 with a safe error and logs the failure "
         "to `logs/quarantine.jsonl`. No token is needed."

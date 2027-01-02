@@ -6,17 +6,24 @@ hard-coded result with no LLM call.
 
 Stage 3 adds robust JSON parsing, validation against the ``TriageResponse``
 schema, one repair retry, and quarantine logging for failed results.
+
+Stage 4 adds an explicit provider timeout, bounded transport retries with
+exponential backoff and jitter, structured usage logging, and a kill switch.
 """
 
 import json
 import logging
+import random
 import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from openai import OpenAI, OpenAIError
+from openai import APITimeoutError, OpenAI, OpenAIError
 from pydantic import ValidationError
 
 from app.config import Settings
@@ -32,6 +39,7 @@ PROMPT_VERSION = "triage-v1"
 PROMPT_PATH = Path(__file__).resolve().parents[2] / "prompts" / f"{PROMPT_VERSION}.md"
 LLM_TEMPERATURE = 0.0
 REQUEST_TIMEOUT_SECONDS = 30.0
+MAX_LLM_TIMEOUT_SECONDS = 60.0
 
 LOGS_DIR = Path(__file__).resolve().parents[2] / "logs"
 QUARANTINE_PATH = LOGS_DIR / "quarantine.jsonl"
@@ -125,18 +133,21 @@ class LLMTriageService:
         settings: Settings,
         client: Any | None = None,
         quarantine_path: Path | None = None,
+        sleep: Callable[[float], None] | None = None,
     ) -> None:
         self._settings = settings
         self._client = client
         self._quarantine_path = (
             Path(quarantine_path) if quarantine_path is not None else QUARANTINE_PATH
         )
+        self._sleep = sleep or time.sleep
 
     def classify(self, text: str) -> TriageResult:
         """Classify one message.
 
         - Stub mode (LLM_STUB=true): return the hard-coded stub result.
-        - LLM not enabled: return the safe "unsure" result.
+        - Kill switch (LLM_ENABLED=false): return the safe "unsure" result.
+          No provider call is made, and no repair call can happen.
         - Otherwise: call the provider once. If the output is not valid JSON or
           does not match the schema, make exactly one repair request. If the
           repair also fails, quarantine the failure and raise a safe 422 error.
@@ -145,6 +156,10 @@ class LLMTriageService:
         if self._settings.llm_stub:
             return STUB_RESULT
         if not self._settings.llm_enabled:
+            logger.warning(
+                "LLM triage is disabled (LLM_ENABLED=false). "
+                "Returning the safe fallback result."
+            )
             return UNSURE_RESULT
 
         self._ensure_configured()
@@ -168,9 +183,15 @@ class LLMTriageService:
     ) -> TriageResult:
         """Make exactly one repair request, or quarantine and raise a 422 error."""
 
+        if not self._settings.llm_enabled:
+            logger.warning(
+                "LLM triage repair skipped because LLM_ENABLED=false."
+            )
+            raise TriageRepairFailedError()
+
         messages = build_repair_messages(text, invalid_response, validation_error)
         try:
-            repaired_response = self._request(messages)
+            repaired_response = self._request(messages, is_repair=True)
         except OpenAIError:
             self._quarantine(
                 text=text,
@@ -199,20 +220,60 @@ class LLMTriageService:
     def _call_provider(self, text: str) -> str:
         """Send the system prompt and the customer text to the provider."""
 
-        return self._request(build_messages(text))
+        return self._request(build_messages(text), is_repair=False)
 
-    def _request(self, messages: list[dict[str, str]]) -> str:
-        """Send one chat completion request to the provider."""
+    def _build_client(self) -> OpenAI:
+        """Create the OpenAI-compatible client with explicit timeout and no SDK retries.
 
-        client = self._client or OpenAI(
+        ``max_retries=0`` turns off the SDK retry layer so only the bounded
+        Stage 4 transport retry policy runs. This avoids double retries.
+        """
+
+        timeout = min(
+            float(self._settings.llm_timeout_seconds), MAX_LLM_TIMEOUT_SECONDS
+        )
+        return OpenAI(
             base_url=self._settings.llm_base_url.strip(),
             api_key=self._settings.llm_api_key.get_secret_value().strip(),
-            timeout=REQUEST_TIMEOUT_SECONDS,
+            timeout=timeout,
+            max_retries=0,
         )
-        response = client.chat.completions.create(
-            model=self._settings.llm_model.strip(),
-            messages=messages,
-            temperature=LLM_TEMPERATURE,
+
+    def _request(
+        self, messages: list[dict[str, str]], *, is_repair: bool = False
+    ) -> str:
+        """Send one logical chat completion request to the provider.
+
+        Transport retries for transient failures happen inside
+        ``_complete_with_retries``. One structured usage log record is written
+        for each logical provider request (initial or repair).
+        """
+
+        if not self._settings.llm_enabled:
+            raise RuntimeError(
+                "LLM calls are disabled because LLM_ENABLED=false."
+            )
+
+        client = self._client or self._build_client()
+        started = time.perf_counter()
+        try:
+            response = self._complete_with_retries(client, messages)
+        except OpenAIError:
+            duration_ms = (time.perf_counter() - started) * 1000.0
+            self._log_usage(
+                is_repair=is_repair,
+                duration_ms=duration_ms,
+                response=None,
+                outcome="error",
+            )
+            raise
+
+        duration_ms = (time.perf_counter() - started) * 1000.0
+        self._log_usage(
+            is_repair=is_repair,
+            duration_ms=duration_ms,
+            response=response,
+            outcome="success",
         )
         if not response.choices:
             raise ValueError("LLM returned no choices.")
@@ -220,6 +281,72 @@ class LLMTriageService:
         if not content:
             raise ValueError("LLM returned an empty response.")
         return content
+
+    def _complete_with_retries(
+        self, client: Any, messages: list[dict[str, str]]
+    ) -> Any:
+        """Retry only timeout, HTTP 429, and HTTP 5xx provider failures."""
+
+        settings = self._settings
+        max_retries = settings.llm_max_retries
+        total_attempts = max_retries + 1
+        for attempt in range(total_attempts):
+            try:
+                return client.chat.completions.create(
+                    model=settings.llm_model.strip(),
+                    messages=messages,
+                    temperature=LLM_TEMPERATURE,
+                )
+            except OpenAIError as exc:
+                if not _is_retryable_error(exc) or attempt >= max_retries:
+                    raise
+                retry_after = _retry_after_seconds(exc)
+                delay = _compute_retry_delay(
+                    attempt,
+                    retry_after=retry_after,
+                    base_delay=settings.llm_retry_base_delay_seconds,
+                    max_delay=settings.llm_retry_max_delay_seconds,
+                    random_value=random.random(),
+                )
+                status = getattr(exc, "status_code", None)
+                logger.warning(
+                    "LLM provider call failed with a retryable error "
+                    "(status=%s, attempt=%s/%s). Retrying after %.2f seconds.",
+                    status,
+                    attempt + 1,
+                    total_attempts,
+                    delay,
+                )
+                self._sleep(delay)
+        raise AssertionError("Retry loop ended without a result.")  # pragma: no cover
+
+    def _log_usage(
+        self,
+        *,
+        is_repair: bool,
+        duration_ms: float,
+        response: Any | None,
+        outcome: str,
+    ) -> None:
+        """Log one structured record for a provider call.
+
+        Token counts come only from provider-reported usage. If the provider
+        does not report usage, the values are null. No API keys, headers, or
+        raw model output are logged.
+        """
+
+        input_tokens, output_tokens = _extract_token_counts(response)
+        record = {
+            "event": "llm_call",
+            "prompt_version": PROMPT_VERSION,
+            "model": self._settings.llm_model.strip(),
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "duration_ms": round(duration_ms, 2),
+            "is_repair": is_repair,
+            "outcome": outcome,
+        }
+        logger.info(json.dumps(record, sort_keys=True))
 
     def _ensure_configured(self) -> None:
         """Check required LLM settings before a real provider call."""
@@ -267,6 +394,92 @@ class LLMTriageService:
                 handle.write(line + "\n")
         except Exception:
             logger.warning("Could not write the triage quarantine log.")
+
+
+def _is_retryable_error(exc: OpenAIError) -> bool:
+    """Return true only for timeout, HTTP 429, and HTTP 5xx failures."""
+
+    if isinstance(exc, APITimeoutError):
+        return True
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status == 429 or 500 <= status <= 599
+    return False
+
+
+def _retry_after_seconds(exc: OpenAIError) -> float | None:
+    """Read the Retry-After header from a provider error, if present."""
+
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    value = headers.get("retry-after")
+    if value is None:
+        return None
+    try:
+        seconds = float(str(value).strip())
+    except (TypeError, ValueError):
+        try:
+            parsed = parsedate_to_datetime(str(value))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        seconds = (parsed - datetime.now(timezone.utc)).total_seconds()
+    return max(0.0, seconds)
+
+
+def _compute_retry_delay(
+    attempt: int,
+    *,
+    retry_after: float | None,
+    base_delay: float,
+    max_delay: float,
+    random_value: float,
+) -> float:
+    """Compute one retry delay in seconds.
+
+    If the provider sent Retry-After, use it (capped by ``max_delay``).
+    Otherwise use exponential backoff with equal jitter:
+    half of the backoff plus a random value up to the other half.
+    """
+
+    cap = max(0.0, max_delay)
+    if retry_after is not None:
+        return min(max(0.0, retry_after), cap)
+    backoff = min(cap, max(0.0, base_delay) * (2 ** max(0, attempt)))
+    if backoff <= 0.0:
+        return 0.0
+    jitter_band = backoff / 2.0
+    return jitter_band + min(max(random_value, 0.0), 1.0) * jitter_band
+
+
+def _extract_token_counts(response: Any | None) -> tuple[int | None, int | None]:
+    """Read provider-reported token usage without inventing values."""
+
+    if response is None:
+        return None, None
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None, None
+
+    def _read(primary: str, fallback: str) -> int | None:
+        if isinstance(usage, dict):
+            value = usage.get(primary)
+            if value is None:
+                value = usage.get(fallback)
+        else:
+            value = getattr(usage, primary, None)
+            if value is None:
+                value = getattr(usage, fallback, None)
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
+        return value
+
+    return _read("prompt_tokens", "input_tokens"), _read(
+        "completion_tokens", "output_tokens"
+    )
 
 
 def _extract_json(content: str) -> Any:

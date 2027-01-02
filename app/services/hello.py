@@ -63,7 +63,10 @@ def main() -> int:
     client = OpenAI(
         base_url=base_url,
         api_key=api_key,
-        timeout=REQUEST_TIMEOUT_SECONDS,
+        timeout=min(
+            float(settings.llm_timeout_seconds), REQUEST_TIMEOUT_SECONDS
+        ),
+        max_retries=0,
     )
 
     try:

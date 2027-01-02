@@ -80,6 +80,7 @@ auth-login-protect/
 │   ├── test_prompt.py         # Prompt version and message layout checks
 │   ├── test_protected.py
 │   ├── test_repair.py         # Stage 3 parsing, repair retry and quarantine checks
+│   ├── test_resilience.py     # Stage 4 timeout, retries, usage logs and kill switch checks
 │   ├── test_public_and_system.py
 │   ├── test_signup.py
 │   ├── test_supabase_service.py
@@ -180,7 +181,11 @@ The app validates its settings at startup. If `SUPABASE_URL` or `SUPABASE_KEY` i
 | `LLM_API_KEY` | No | empty | API key for the LLM provider (stored as a secret) |
 | `LLM_MODEL` | No | empty | Model name to call |
 | `LLM_STUB` | No | `true` | `true` uses a local stub with no network calls |
-| `LLM_ENABLED` | No | `false` | `true` enables real LLM calls |
+| `LLM_ENABLED` | No | `false` | Kill switch. `false` blocks all provider calls and returns the safe unsure result |
+| `LLM_TIMEOUT_SECONDS` | No | `30` | Provider request timeout in seconds. Must be greater than 0 and at most `60` |
+| `LLM_MAX_RETRIES` | No | `2` | Transport retries for timeout, HTTP 429, and HTTP 5xx. From `0` to `5` |
+| `LLM_RETRY_BASE_DELAY_SECONDS` | No | `0.5` | Base delay for exponential backoff |
+| `LLM_RETRY_MAX_DELAY_SECONDS` | No | `8` | Maximum delay between retries and cap for `Retry-After` |
 
 `SUPABASE_KEY` is stored as a secret value and is never logged or returned. Use only an anon or publishable key. Never use a `service_role` or secret key in this project.
 
@@ -242,9 +247,60 @@ When a real LLM call is enabled, the service handles the model reply like this:
 4. **Fail safely.** If the repair attempt also fails, the endpoint returns HTTP `422` with the safe message `The LLM did not return a valid triage result after one repair attempt. Try again later.` The API never returns the raw model output to the caller.
 5. **Quarantine.** The service appends one JSON object per line to `logs/quarantine.jsonl`. It creates the `logs` directory if needed. Each record has `timestamp`, `input`, `raw_output`, `validation_error`, `initial_raw_output`, `initial_validation_error`, and `prompt_version`. The record never includes API keys, secrets, or request headers. If the log write fails, the endpoint still returns the same safe `422` message.
 
-Provider connection errors are handled as before. If the first provider call fails with a provider error, the service returns the safe unsure result. A failed repair call is quarantined and returns `422`. Timeout tuning, retry/backoff, cost logging, and the kill switch are not part of Stage 3.
+Provider connection errors are handled as before. If the first provider call fails with a provider error, the service returns the safe unsure result. A failed repair call is quarantined and returns `422`. Timeout, retry, usage logging, and the kill switch are described in the next section.
 
 The `logs/` folder is ignored by Git and Docker and is not included in ZIP exports.
+
+## LLM timeout, retries, usage logging and kill switch
+
+### Timeout
+
+- Every provider request uses an explicit timeout. The default is `30` seconds (`LLM_TIMEOUT_SECONDS`).
+- The timeout must be greater than `0` and at most `60` seconds. A value above `60` fails settings validation, and the service also caps the value at `60` before it creates the client.
+- The same timeout applies to initial calls and repair calls.
+
+### Provider retry policy
+
+Transport retries sit below the Stage 3 repair retry. They are separate things:
+
+- **Transport retries** repeat one provider request when the provider fails with a transient error.
+- **Stage 3 repair retry** sends one more request when the provider replies with invalid JSON or an invalid schema. It does not repeat transport errors.
+
+The transport retry policy is:
+
+- Retry only these transient failures: request timeout, HTTP `429`, and HTTP `5xx`.
+- Do not retry HTTP `400`, `401`, `403`, or other permanent client errors.
+- Use exponential backoff with equal jitter. With `LLM_RETRY_BASE_DELAY_SECONDS=0.5`, the backoff for attempts 0 and 1 is `0.5` and `1.0` seconds. The delay is half of the backoff plus a random value up to the other half.
+- Respect the provider `Retry-After` header when it is present. The delay is capped by `LLM_RETRY_MAX_DELAY_SECONDS`.
+- The default is at most `2` transport retries, so at most `3` attempts per logical request (`LLM_MAX_RETRIES`, from `0` to `5`). Delays are capped at `8` seconds by default.
+- The OpenAI SDK retry layer is turned off (`max_retries=0`). Only this bounded policy retries, so there are no duplicate retry layers.
+
+If a first provider call still fails after its transport retries, the service keeps the existing safe unsure result. If a repair call still fails after its transport retries, the service quarantines the failure and returns the safe HTTP `422` error.
+
+### Structured usage logging
+
+Each logical provider request (initial or repair) writes one structured JSON log record at `INFO` level on the `app.services.llm` logger. Fields:
+
+| Field | Meaning |
+|---|---|
+| `event` | Always `llm_call` |
+| `prompt_version` | Prompt version, for example `triage-v1` |
+| `model` | Configured model name |
+| `input_tokens` | Provider-reported prompt token count, or `null` if the provider did not report it |
+| `output_tokens` | Provider-reported completion token count, or `null` if the provider did not report it |
+| `duration_ms` | Request duration in milliseconds |
+| `is_repair` | `true` for a Stage 3 repair call, `false` for an initial call |
+| `outcome` | `success` or `error` |
+
+Token counts come only from provider-reported usage. The service never invents token counts or prices. The log records never include API keys, request headers, or raw model responses. Stage 3 quarantine behaviour is unchanged.
+
+### Kill switch
+
+- `LLM_ENABLED=false` is the kill switch. When it is false, the service makes no external provider call and returns the existing deterministic safe unsure result (`category: other`, low confidence).
+- The kill switch also blocks repair calls. No repair request is sent when `LLM_ENABLED=false`.
+- `LLM_STUB=true` still returns the hard-coded stub result with no network call.
+- This project returns the safe fallback with HTTP `200`, not HTTP `503`, to stay consistent with the existing Stage 1 and Stage 2 behaviour and response schema.
+
 
 ## Triage endpoint
 
@@ -281,6 +337,7 @@ Response body:
 - An unclear message returns `category: other` with low confidence.
 - When `LLM_STUB=true` (the default), the endpoint returns the hard-coded stub result above and makes no LLM call. When `LLM_STUB=false` and `LLM_ENABLED=true`, the endpoint sends the `triage-v1` system prompt and the customer text to the configured LLM provider.
 - If the LLM reply is not valid, the service makes one repair request. If the repair also fails, the endpoint returns `422` with a safe error message and writes the failure to `logs/quarantine.jsonl`.
+- When `LLM_ENABLED=false`, no provider call is made and the endpoint returns the safe unsure result. Provider calls use a 30 second timeout by default and retry only timeout, HTTP `429`, and HTTP `5xx` failures.
 
 Valid and invalid curl examples (bash / macOS / Linux):
 
@@ -574,7 +631,7 @@ Run the default suite from the project root:
 pytest
 ```
 
-The default suite does not need Supabase credentials and does not call Supabase. It covers:
+The default suite does not need Supabase credentials, a real LLM API key, or network access. It uses fake clients and mocked provider responses. It covers:
 
 - signup success, email-confirmation mode, duplicate email, weak password, invalid input, rate limit, and provider outage
 - login success, wrong password, unknown email, unconfirmed email, invalid input, rate limit, and provider outage
@@ -586,6 +643,14 @@ The default suite does not need Supabase credentials and does not call Supabase.
 - mapping of Supabase errors to safe HTTP statuses
 - Swagger UI, `BearerAuth`, security requirements, and documented responses
 - uniform JSON errors for 404, 405, and malformed JSON
+- Stage 3 JSON parsing, schema validation, one repair retry, safe `422`, and quarantine
+- Stage 4 timeout configuration, retry on timeout/`429`/`5xx`, no retry on `400`/`401`/`403`, exponential backoff with jitter, `Retry-After`, structured usage logging, repair-call logging, and the kill switch
+
+LLM checks need no real API key. Run them with:
+
+```bash
+pytest tests/test_triage.py tests/test_prompt.py tests/test_repair.py tests/test_resilience.py
+```
 
 Run the docs checks only:
 

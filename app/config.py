@@ -70,7 +70,47 @@ class Settings(BaseSettings):
     llm_enabled: bool = Field(
         default=False,
         validation_alias=AliasChoices("LLM_ENABLED", "llm_enabled"),
-        description="When true, allow calls to the LLM provider.",
+        description=(
+            "Kill switch. When false, never call the LLM provider. "
+            "Return the safe fallback result instead."
+        ),
+    )
+    llm_timeout_seconds: float = Field(
+        default=30.0,
+        gt=0.0,
+        le=60.0,
+        validation_alias=AliasChoices("LLM_TIMEOUT_SECONDS", "llm_timeout_seconds"),
+        description=(
+            "Provider request timeout in seconds. Default 30. Must not exceed 60."
+        ),
+    )
+    llm_max_retries: int = Field(
+        default=2,
+        ge=0,
+        le=5,
+        validation_alias=AliasChoices("LLM_MAX_RETRIES", "llm_max_retries"),
+        description=(
+            "Maximum transport retries for transient provider failures. "
+            "This is separate from the one Stage 3 repair retry."
+        ),
+    )
+    llm_retry_base_delay_seconds: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=10.0,
+        validation_alias=AliasChoices(
+            "LLM_RETRY_BASE_DELAY_SECONDS", "llm_retry_base_delay_seconds"
+        ),
+        description="Base delay in seconds for exponential retry backoff.",
+    )
+    llm_retry_max_delay_seconds: float = Field(
+        default=8.0,
+        ge=0.0,
+        le=30.0,
+        validation_alias=AliasChoices(
+            "LLM_RETRY_MAX_DELAY_SECONDS", "llm_retry_max_delay_seconds"
+        ),
+        description="Maximum delay in seconds between provider retries.",
     )
 
 

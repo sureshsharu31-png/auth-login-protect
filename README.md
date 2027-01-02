@@ -71,9 +71,14 @@ auth-login-protect/
 │       └── supabase_auth.py   # All Supabase SDK calls and error mapping
 ├── prompts/
 │   └── triage-v1.md           # Versioned system prompt for triage (version triage-v1)
+├── evals/
+│   ├── __init__.py
+│   ├── cases.json             # Hand-labelled evaluation dataset (12 cases)
+│   └── run_eval.py            # Live evaluation script (uses the real triage service)
 ├── tests/
 │   ├── conftest.py            # Fake auth service and test fixtures
 │   ├── test_docs.py           # Swagger UI and OpenAPI checks
+│   ├── test_eval.py           # Stage 5 dataset and evaluation script checks
 │   ├── test_live_supabase.py  # Opt-in real Supabase test (skipped by default)
 │   ├── test_login.py
 │   ├── test_logout.py
@@ -301,6 +306,91 @@ Token counts come only from provider-reported usage. The service never invents t
 - `LLM_STUB=true` still returns the hard-coded stub result with no network call.
 - This project returns the safe fallback with HTTP `200`, not HTTP `503`, to stay consistent with the existing Stage 1 and Stage 2 behaviour and response schema.
 
+
+## Evaluation
+
+The evaluation checks the live classifier against hand-labelled cases. It uses the same `LLMTriageService`, `triage-v1` prompt, schema validation, repair retry, timeout, retry policy, and usage logging as `POST /triage`. There is no second classifier.
+
+### Dataset
+
+`evals/cases.json` holds 12 hand-labelled customer messages (dataset `triage-eval-v1`, prompt version `triage-v1`).
+
+| Coverage | Case IDs |
+|---|---|
+| Billing | `billing-01`, `billing-02` |
+| Technical bugs | `bug-01`, `bug-02` |
+| Feature requests | `feature-01`, `feature-02` |
+| General enquiries (`other`) | `other-01`, `other-02` |
+| Ambiguous messages (`other`) | `ambiguous-01`, `ambiguous-02` |
+| Unclear messages (`other`, low confidence) | `unclear-01`, `unclear-02` |
+
+Each case has a unique `id`, the input `message`, `expected_category`, `expected_urgency`, and a short `explanation` for the label.
+
+### Run the evaluation
+
+This is a **live evaluation**. It calls the provider configured in `.env`, makes real network requests, and may add provider usage charges. It is not a mocked test. The automated tests use fake clients and no API key.
+
+Before a live run, set these values in `.env`:
+
+```env
+LLM_STUB=false
+LLM_ENABLED=true
+LLM_BASE_URL=https://openrouter.ai/api/v1
+LLM_API_KEY=your-llm-api-key
+LLM_MODEL=your-model-name
+```
+
+Run from the project root:
+
+```bash
+# macOS / Linux
+.venv/bin/python -m evals.run_eval
+```
+
+```powershell
+# Windows PowerShell
+.\.venv\Scripts\python.exe -m evals.run_eval
+```
+
+The script loads every case, sends it through `LLMTriageService.classify`, compares the actual category with the expected category, and prints the correct cases, the incorrect cases with expected and actual results, the total cases, and the category accuracy. A repair error or provider error is shown for that case and the run continues. The script exits with `1` when the dataset or settings are missing or invalid. It prints no API keys and no raw model output.
+
+The script also refuses to run when `LLM_STUB=true` or `LLM_ENABLED=false`, because those settings do not make real provider calls.
+
+### Actual evaluation results
+
+| Item | Value |
+|---|---|
+| Evaluation date (UTC) | `2027-01-02` |
+| Status | **Completed successfully** |
+| Prompt version | `triage-v1` |
+| Dataset | `triage-eval-v1`, 12 cases |
+| Live model | `openrouter/free` |
+| Correct predictions | 11 |
+| Incorrect predictions | 1 |
+| Category accuracy | **91.67% (11/12)** |
+
+The live evaluation was run locally using the configured OpenRouter provider. Eleven cases were classified correctly and one ambiguous case (`ambiguous-01`) was classified as `billing` instead of the expected `other`. Accuracy measures category predictions only, not urgency predictions.
+
+### Cost per call and estimate for 10,000 requests per day
+
+Token counts come only from provider-reported usage. The Stage 4 structured log (`event: "llm_call"`) records `input_tokens` and `output_tokens` for each initial or repair call. The live evaluation completed successfully, but its console summary did not report aggregate token usage. Therefore, measured average token counts and one-call cost are not recorded here.
+
+One call:
+
+```text
+one_call_cost_usd = (input_tokens x input_price_per_1M + output_tokens x output_price_per_1M) / 1,000,000
+```
+
+For 10,000 requests per day, with `calls_per_request` provider calls per request (`1` for a normal result, up to `2` when the repair retry is used):
+
+```text
+daily_cost_usd = 10,000 x calls_per_request x one_call_cost_usd
+```
+
+Add the provider's platform fee if it charges one. For example, the OpenRouter Standard pay-as-you-go plan lists a 5.5% platform fee. Check the current price on the provider's model page and in the provider's pricing page before you budget.
+
+- **OpenRouter dynamic free router (`LLM_MODEL=openrouter/free`):** OpenRouter routes each request to a free model that fits it. OpenRouter says the router and requests served by free models are free. However, the selected model is dynamic and free model availability can change. Exact costs can vary by the selected model, and a fixed price cannot be guaranteed. If a request reaches a paid endpoint, that endpoint's price applies. Free-tier rate limits also apply; OpenRouter's pricing page lists 50 requests per day on the Free plan, so 10,000 requests per day needs higher limits or a paid plan. With free endpoints serving every request, the billable inference cost is `$0`, subject to those limits.
+- **Priced model:** use the model's current price per million input tokens and per million output tokens from the provider. With the measured average tokens from the usage log, apply the formulas above. The result depends on the chosen model and on whether repair calls happen.
 
 ## Triage endpoint
 
@@ -645,11 +735,12 @@ The default suite does not need Supabase credentials, a real LLM API key, or net
 - uniform JSON errors for 404, 405, and malformed JSON
 - Stage 3 JSON parsing, schema validation, one repair retry, safe `422`, and quarantine
 - Stage 4 timeout configuration, retry on timeout/`429`/`5xx`, no retry on `400`/`401`/`403`, exponential backoff with jitter, `Retry-After`, structured usage logging, repair-call logging, and the kill switch
+- Stage 5 evaluation dataset loading, structure validation, score calculation, correct and incorrect results, invalid model output, and provider error handling
 
-LLM checks need no real API key. Run them with:
+LLM and evaluation checks need no real API key. Run them with:
 
 ```bash
-pytest tests/test_triage.py tests/test_prompt.py tests/test_repair.py tests/test_resilience.py
+pytest tests/test_triage.py tests/test_prompt.py tests/test_repair.py tests/test_resilience.py tests/test_eval.py
 ```
 
 Run the docs checks only:
@@ -742,6 +833,10 @@ Only push after you check `git status` and `git log`. Never commit `.env`.
 - [ ] Optional: run `docker compose up --build`.
 - [ ] Create a GitHub repository and push `main`.
 
+## What I'd fix with another day
+
+What I'd fix with another day: improve the prompt and evaluation examples for ambiguous messages, get a second person to review the hand-labelled dataset, and measure average token usage and cost across repeated live evaluations.
+
 ## Scope notes
 
-This project covers the assignment's authentication flow only. It does not add a refresh-token endpoint, password reset, email templates, roles, a database table, or CORS. Access tokens can be renewed by logging in again.
+This project covers the assignment's authentication flow and the LLM triage feature only. It does not add a refresh-token endpoint, password reset, email templates, roles, a database table, or CORS. Access tokens can be renewed by logging in again.

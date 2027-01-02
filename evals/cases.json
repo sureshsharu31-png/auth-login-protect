@@ -1,0 +1,90 @@
+{
+  "dataset": "triage-eval-v1",
+  "prompt_version": "triage-v1",
+  "cases": [
+    {
+      "id": "billing-01",
+      "message": "I was charged twice for my Pro subscription this month. My card statement shows two $29 charges on the same day.",
+      "expected_category": "billing",
+      "expected_urgency": "high",
+      "explanation": "The customer reports a duplicate subscription charge and needs a billing correction."
+    },
+    {
+      "id": "billing-02",
+      "message": "Can you send me a copy of my invoice for October? I need it for my company expenses.",
+      "expected_category": "billing",
+      "expected_urgency": "low",
+      "explanation": "The customer asks for an invoice copy. Nothing is broken and no payment is failing."
+    },
+    {
+      "id": "bug-01",
+      "message": "The app crashes every time I open the Reports tab on Android 15. I updated to version 4.2 yesterday.",
+      "expected_category": "bug",
+      "expected_urgency": "high",
+      "explanation": "The customer reports a repeatable app crash that blocks a core feature."
+    },
+    {
+      "id": "bug-02",
+      "message": "When I upload a CSV file larger than 5 MB, the page shows a spinner forever and never finishes.",
+      "expected_category": "bug",
+      "expected_urgency": "normal",
+      "explanation": "The customer reports a broken upload flow, but there is a workaround with smaller files."
+    },
+    {
+      "id": "feature-01",
+      "message": "Please add a dark mode option to the mobile app so I can use it at night.",
+      "expected_category": "feature",
+      "expected_urgency": "low",
+      "explanation": "The customer asks for a new option. Nothing is failing and no deadline is given."
+    },
+    {
+      "id": "feature-02",
+      "message": "We need SSO login with Okta for our 200-person team before our renewal next week.",
+      "expected_category": "feature",
+      "expected_urgency": "high",
+      "explanation": "The customer asks for a new SSO integration and gives a near-term deadline."
+    },
+    {
+      "id": "other-01",
+      "message": "Hi, do you have a partner program for agencies?",
+      "expected_category": "other",
+      "expected_urgency": "low",
+      "explanation": "This is a general business enquiry. It is not a billing problem, bug, or feature request."
+    },
+    {
+      "id": "other-02",
+      "message": "What are your support hours during the holidays?",
+      "expected_category": "other",
+      "expected_urgency": "low",
+      "explanation": "This is a general question about support hours and does not match a product category."
+    },
+    {
+      "id": "ambiguous-01",
+      "message": "My last payment did not go through and now the app is asking me to verify my card and all my projects disappeared. What is happening?",
+      "expected_category": "other",
+      "expected_urgency": "normal",
+      "explanation": "The message mixes billing and bug symptoms and the cause is unclear, so the safe label is other."
+    },
+    {
+      "id": "ambiguous-02",
+      "message": "I want a refund for last month and I think you should also make the export faster.",
+      "expected_category": "other",
+      "expected_urgency": "normal",
+      "explanation": "The message mixes a billing request with a feature request, so it does not fit one category."
+    },
+    {
+      "id": "unclear-01",
+      "message": "asdf please help???",
+      "expected_category": "other",
+      "expected_urgency": "normal",
+      "explanation": "There is not enough information to pick a category, so the message should be other with low confidence."
+    },
+    {
+      "id": "unclear-02",
+      "message": "Hello, are you there?",
+      "expected_category": "other",
+      "expected_urgency": "normal",
+      "explanation": "This is a greeting only. It should be other with low confidence."
+    }
+  ]
+}

@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 
+# Runtime logs (quarantine records)
+logs/
+
 # Python
 __pycache__/
 *.py[cod]

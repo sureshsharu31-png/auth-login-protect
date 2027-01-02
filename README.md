@@ -67,7 +67,7 @@ auth-login-protect/
 │   │   └── triage.py          # POST /triage support-message classifier
 │   └── services/
 │       ├── hello.py           # Manual LLM check: asks the model to reply "ready"
-│       ├── llm.py             # LLM triage service (versioned prompt, stub and unsure results)
+│       ├── llm.py             # LLM triage service (prompt, parsing, repair, quarantine)
 │       └── supabase_auth.py   # All Supabase SDK calls and error mapping
 ├── prompts/
 │   └── triage-v1.md           # Versioned system prompt for triage (version triage-v1)
@@ -79,6 +79,7 @@ auth-login-protect/
 │   ├── test_logout.py
 │   ├── test_prompt.py         # Prompt version and message layout checks
 │   ├── test_protected.py
+│   ├── test_repair.py         # Stage 3 parsing, repair retry and quarantine checks
 │   ├── test_public_and_system.py
 │   ├── test_signup.py
 │   ├── test_supabase_service.py
@@ -226,6 +227,25 @@ To change the prompt, create a new version file, for example `prompts/triage-v2.
 
 Stub mode (`LLM_STUB=true`) still returns a hard-coded result and makes no LLM call. When `LLM_STUB=false` and `LLM_ENABLED=false`, the service returns the safe unsure result and makes no network call.
 
+## LLM parsing, validation, repair and quarantine
+
+When a real LLM call is enabled, the service handles the model reply like this:
+
+1. **Parse JSON.** It accepts plain JSON, JSON inside Markdown code fences (```` ```json ```` or ```` ``` ````), and JSON with harmless text before or after it.
+2. **Validate the result.** The parsed data must be a JSON object with exactly four keys: `category`, `urgency`, `confidence`, and `reason`. It is checked against the `TriageResponse` schema:
+   - `category` must be `billing`, `bug`, `feature`, or `other`.
+   - `urgency` must be `low`, `normal`, or `high`.
+   - `confidence` must be a number from `0` to `1` (not a string or boolean).
+   - `reason` must be a non-blank string of 1 to 300 characters.
+   - Missing fields, extra fields, and invalid types are rejected.
+3. **One repair retry.** If parsing or validation fails, the service makes exactly one more LLM request. The repair request keeps the same `triage-v1` system prompt and prompt version. It sends the original customer text and a repair instruction that includes the validation error and the original invalid response, quoted as untrusted data inside `<invalid_response>` tags. The service never retries more than once.
+4. **Fail safely.** If the repair attempt also fails, the endpoint returns HTTP `422` with the safe message `The LLM did not return a valid triage result after one repair attempt. Try again later.` The API never returns the raw model output to the caller.
+5. **Quarantine.** The service appends one JSON object per line to `logs/quarantine.jsonl`. It creates the `logs` directory if needed. Each record has `timestamp`, `input`, `raw_output`, `validation_error`, `initial_raw_output`, `initial_validation_error`, and `prompt_version`. The record never includes API keys, secrets, or request headers. If the log write fails, the endpoint still returns the same safe `422` message.
+
+Provider connection errors are handled as before. If the first provider call fails with a provider error, the service returns the safe unsure result. A failed repair call is quarantined and returns `422`. Timeout tuning, retry/backoff, cost logging, and the kill switch are not part of Stage 3.
+
+The `logs/` folder is ignored by Git and Docker and is not included in ZIP exports.
+
 ## Triage endpoint
 
 `POST /triage` classifies a support message. It needs no token.
@@ -260,6 +280,7 @@ Response body:
 - `reason` is one short sentence.
 - An unclear message returns `category: other` with low confidence.
 - When `LLM_STUB=true` (the default), the endpoint returns the hard-coded stub result above and makes no LLM call. When `LLM_STUB=false` and `LLM_ENABLED=true`, the endpoint sends the `triage-v1` system prompt and the customer text to the configured LLM provider.
+- If the LLM reply is not valid, the service makes one repair request. If the repair also fails, the endpoint returns `422` with a safe error message and writes the failure to `logs/quarantine.jsonl`.
 
 Valid and invalid curl examples (bash / macOS / Linux):
 

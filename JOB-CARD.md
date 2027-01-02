@@ -71,5 +71,6 @@ messages. Do not guess a category.
 
 - Stage 0: job card, settings, LLM service structure, `.env.example`.
 - Stage 1: `POST /triage`, input and output validation, stub mode, tests.
-- Stage 2 (current): versioned prompt `prompts/triage-v1.md` (`triage-v1`), system and user messages kept separate, low temperature `0.0`, prompt tests.
-- Later stages: repair logic, evaluation. Not built yet.
+- Stage 2: versioned prompt `prompts/triage-v1.md` (`triage-v1`), system and user messages kept separate, low temperature `0.0`, prompt tests.
+- Stage 3 (current): JSON parsing (plain JSON, code fences, surrounding text), strict `TriageResponse` validation, exactly one repair retry, safe HTTP 422 on failure, quarantine log at `logs/quarantine.jsonl`, tests.
+- Later stages: timeout tuning, retry/backoff, cost logging, kill switch, evaluation. Not built yet.

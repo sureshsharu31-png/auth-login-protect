@@ -27,7 +27,10 @@ router = APIRouter(tags=["Triage"])
     description=(
         "Classify a support message into a category, urgency, confidence, "
         "and a short reason. When `LLM_STUB=true`, the endpoint returns a "
-        "hard-coded stub result and makes no LLM call. No token is needed."
+        "hard-coded stub result and makes no LLM call. When the LLM output is "
+        "not valid, the service makes one repair request. If the repair also "
+        "fails, the endpoint returns 422 with a safe error and logs the failure "
+        "to `logs/quarantine.jsonl`. No token is needed."
     ),
     responses={
         400: {
@@ -38,7 +41,10 @@ router = APIRouter(tags=["Triage"])
         },
         422: {
             "model": ValidationErrorResponse,
-            "description": "Request body has unknown fields or invalid JSON.",
+            "description": (
+                "Request body has unknown fields or invalid JSON. Also returned "
+                "when the LLM result is still invalid after one repair attempt."
+            ),
         },
     },
 )

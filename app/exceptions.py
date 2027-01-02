@@ -94,3 +94,11 @@ class TriageTextTooLongError(APIError):
     default_message = (
         "Field 'text' is too long. Maximum length is 2000 characters."
     )
+
+
+class TriageRepairFailedError(APIError):
+    status_code = 422
+    default_message = (
+        "The LLM did not return a valid triage result after one repair attempt. "
+        "Try again later."
+    )

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.config import Settings
+from app.exceptions import TriageRepairFailedError
 from app.services import llm
 from app.services.llm import (
     LLM_TEMPERATURE,
@@ -117,10 +118,16 @@ def test_stub_mode_makes_no_llm_call_even_with_client() -> None:
     assert client.completions.calls == []
 
 
-def test_invalid_llm_output_returns_unsure_result() -> None:
+def test_invalid_llm_output_triggers_one_repair_then_fails(tmp_path) -> None:
     client = FakeClient("not json")
-    service = LLMTriageService(_settings(), client=client)
-    assert service.classify("Anything") == UNSURE_RESULT
+    service = LLMTriageService(
+        _settings(),
+        client=client,
+        quarantine_path=tmp_path / "quarantine.jsonl",
+    )
+    with pytest.raises(TriageRepairFailedError):
+        service.classify("Anything")
+    assert len(client.completions.calls) == 2
 
 
 def test_llm_not_enabled_returns_unsure_without_call() -> None:

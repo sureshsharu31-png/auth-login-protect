@@ -9,6 +9,7 @@ env
 __pycache__
 *.py[cod]
 .pytest_cache
+logs
 .coverage
 htmlcov
 tests
